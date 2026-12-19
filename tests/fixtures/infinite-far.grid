@@ -1,0 +1,25 @@
+{
+  "format": "grid-design",
+  "version": 1,
+  "canvas": { "mode": "infinite" },
+  "palette": [{ "id": "g", "hex": "#579F58" }],
+  "cells": [
+    [-1000000, 0, "g"],
+    [1000000, 0, "g"]
+  ],
+  "legend": [{ "colorId": "g", "label": "草地", "visible": true }],
+  "export": {
+    "title": "极远点",
+    "description": "",
+    "signature": "",
+    "area": { "mode": "bounds" },
+    "cellSize": 18,
+    "gap": 3,
+    "radius": 4,
+    "showBorder": true,
+    "showBlank": true,
+    "background": "#FAFAF2",
+    "showLegend": true,
+    "showCounts": false
+  }
+}

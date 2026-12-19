@@ -1,0 +1,173 @@
+import { nextPresetPalette } from './colors';
+import { keyOf, parseKey, rectContains } from './geometry';
+import type {
+  CanvasMode,
+  ExportArea,
+  ExportSettings,
+  GridDoc,
+  LegendEntry,
+  PaletteColor,
+  Rect,
+} from './types';
+
+export function defaultExportSettings(areaMode: 'full' | 'bounds' = 'full'): ExportSettings {
+  return {
+    title: '',
+    description: '',
+    signature: '',
+    area: { mode: areaMode },
+    cellSize: 18,
+    gap: 3,
+    radius: 4,
+    showBorder: true,
+    showBlank: true,
+    background: '#FAFAF2',
+    showLegend: true,
+    showCounts: false,
+  };
+}
+
+function legendFromPalette(palette: PaletteColor[]): LegendEntry[] {
+  return palette.map((c) => ({ colorId: c.id, label: '', visible: true }));
+}
+
+/** 创建新工程：完整 16 色预设 + 每色一条空说明图例 */
+export function createDoc(mode: CanvasMode, width = 0, height = 0): GridDoc {
+  const palette = nextPresetPalette();
+  return {
+    mode,
+    width: mode === 'fixed' ? width : 0,
+    height: mode === 'fixed' ? height : 0,
+    palette,
+    cells: new Map<string, string>(),
+    legend: legendFromPalette(palette),
+    // 无限图纸默认自动裁剪有色格外接矩形；固定图纸默认完整图纸
+    export: defaultExportSettings(mode === 'infinite' ? 'bounds' : 'full'),
+  };
+}
+
+/** 深拷贝文档（用于保存基准或测试；cells 逐个复制） */
+export function cloneDoc(doc: GridDoc): GridDoc {
+  return {
+    mode: doc.mode,
+    width: doc.width,
+    height: doc.height,
+    palette: doc.palette.map((c) => ({ ...c })),
+    cells: new Map(doc.cells),
+    legend: doc.legend.map((l) => ({ ...l })),
+    export: { ...doc.export, area: { ...doc.export.area } },
+  };
+}
+
+export function getCell(doc: GridDoc, x: number, y: number): string | null {
+  return doc.cells.get(keyOf(x, y)) ?? null;
+}
+
+export function setCell(doc: GridDoc, x: number, y: number, colorId: string | null): void {
+  const key = keyOf(x, y);
+  if (colorId === null) doc.cells.delete(key);
+  else doc.cells.set(key, colorId);
+}
+
+export function coloredCount(doc: GridDoc): number {
+  return doc.cells.size;
+}
+
+/** 所有有色格的最小外接矩形；空图返回 null */
+export function computeBounds(doc: GridDoc): Rect | null {
+  if (doc.cells.size === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const key of doc.cells.keys()) {
+    const [x, y] = parseKey(key);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+/** 统计某一范围内各颜色使用数量（只有实际出现的颜色才有键） */
+export function countColorsInRange(doc: GridDoc, range: Rect): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const [key, colorId] of doc.cells) {
+    const [x, y] = parseKey(key);
+    if (rectContains(range, x, y)) counts.set(colorId, (counts.get(colorId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** 统计给定范围内（或全图）的匹配数量，用于颜色替换预览 */
+export function countColorInRange(doc: GridDoc, colorId: string, range: Rect | null): number {
+  let n = 0;
+  for (const [key, value] of doc.cells) {
+    if (value !== colorId) continue;
+    if (range) {
+      const [x, y] = parseKey(key);
+      if (!rectContains(range, x, y)) continue;
+    }
+    n += 1;
+  }
+  return n;
+}
+
+/** 全图某颜色使用数量 */
+export function countColor(doc: GridDoc, colorId: string): number {
+  return countColorInRange(doc, colorId, null);
+}
+
+/** 文档中实际出现过的颜色 ID（按调色盘顺序，便于选择源色） */
+export function usedColorIds(doc: GridDoc): string[] {
+  const used = new Set(doc.cells.values());
+  return doc.palette.filter((c) => used.has(c.id)).map((c) => c.id);
+}
+
+/** 确保每个调色盘颜色都有一条图例（用于导入数据归一化） */
+export function ensureLegendEntries(palette: PaletteColor[], legend: LegendEntry[]): LegendEntry[] {
+  const out = legend.map((l) => ({ ...l }));
+  for (const c of palette) {
+    if (!out.some((l) => l.colorId === c.id)) {
+      out.push({ colorId: c.id, label: '', visible: true });
+    }
+  }
+  return out;
+}
+
+/** 自定义范围在无限模式也须为有效整数矩形 */
+export function isValidRect(rect: Rect): boolean {
+  return (
+    Number.isSafeInteger(rect.x) &&
+    Number.isSafeInteger(rect.y) &&
+    Number.isSafeInteger(rect.width) &&
+    Number.isSafeInteger(rect.height) &&
+    rect.width > 0 &&
+    rect.height > 0
+  );
+}
+
+/** 根据导出范围设置解析实际导出矩形；无法解析时返回 null（例如空图自动裁剪） */
+export function resolveGeneralArea(doc: GridDoc, area: ExportArea): Rect | null {
+  if (area.mode === 'full') {
+    if (doc.mode !== 'fixed') return null;
+    return { x: 0, y: 0, width: doc.width, height: doc.height };
+  }
+  if (area.mode === 'bounds') {
+    return computeBounds(doc);
+  }
+  if (!isValidRect(area)) return null;
+  return { x: area.x, y: area.y, width: area.width, height: area.height };
+}
+
+/** 将矩形与固定图纸求交；无限模式原样返回 */
+export function intersectWithDoc(doc: GridDoc, rect: Rect): Rect {
+  if (doc.mode === 'infinite') return rect;
+  return {
+    x: Math.max(0, rect.x),
+    y: Math.max(0, rect.y),
+    width: Math.max(0, Math.min(doc.width, rect.x + rect.width) - Math.max(0, rect.x)),
+    height: Math.max(0, Math.min(doc.height, rect.y + rect.height) - Math.max(0, rect.y)),
+  };
+}

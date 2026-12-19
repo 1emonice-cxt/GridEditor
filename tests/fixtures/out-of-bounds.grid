@@ -1,0 +1,22 @@
+{
+  "format": "grid-design",
+  "version": 1,
+  "canvas": { "mode": "fixed", "width": 3, "height": 2 },
+  "palette": [{ "id": "g", "hex": "#579F58" }],
+  "cells": [[3, 1, "g"]],
+  "legend": [{ "colorId": "g", "label": "", "visible": true }],
+  "export": {
+    "title": "",
+    "description": "",
+    "signature": "",
+    "area": { "mode": "full" },
+    "cellSize": 18,
+    "gap": 3,
+    "radius": 4,
+    "showBorder": true,
+    "showBlank": true,
+    "background": "#FAFAF2",
+    "showLegend": true,
+    "showCounts": false
+  }
+}
