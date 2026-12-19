@@ -12,17 +12,10 @@ type DragState =
   | { kind: 'pick'; anchor: [number, number] }
   | null;
 
-function isEditableEl(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-}
-
 export default function CanvasView(): JSX.Element {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState>(null);
-  const spaceRef = useRef(false);
   const rafRef = useRef<number | null>(null);
   const [panning, setPanning] = useState(false);
 
@@ -101,38 +94,19 @@ export default function CanvasView(): JSX.Element {
     else if (drag.kind === 'pan') setPanning(false);
   }, []);
 
-  // 空格临时平移、失焦结束已绘部分、窗口级指针释放兜底
+  // 失焦结束已绘部分、窗口级指针释放兜底
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.code !== 'Space') return;
-      const st = store.getState();
-      if (st.screen !== 'editor' || st.exportOpen || st.dialog || isEditableEl(e.target)) return;
-      // 不拦截聚焦按钮/链接等交互元素上的空格（保留键盘激活按钮的能力）
-      if (e.target instanceof HTMLElement && e.target.closest('button, a, [role="button"], [contenteditable="true"]')) {
-        return;
-      }
-      spaceRef.current = true;
-      e.preventDefault();
-    };
-    const onKeyUp = (e: KeyboardEvent): void => {
-      if (e.code === 'Space') spaceRef.current = false;
-    };
     const onBlur = (): void => {
-      spaceRef.current = false;
       // 失焦时结束已绘部分；回到画布后不会自动续画
       finalizeGesture();
     };
     const onWinPointerUp = (): void => {
       finalizeGesture();
     };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     window.addEventListener('pointerup', onWinPointerUp);
     window.addEventListener('pointercancel', onWinPointerUp);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('pointerup', onWinPointerUp);
       window.removeEventListener('pointercancel', onWinPointerUp);
@@ -150,11 +124,12 @@ export default function CanvasView(): JSX.Element {
     if (!canvas) return;
     const st = store.getState();
     if (st.screen !== 'editor' || st.exportOpen) return;
-    if (e.button !== 0 && e.button !== 1) return;
+    if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const isPanGesture = e.button === 1 || (e.button === 0 && (st.tool === 'pan' || spaceRef.current));
+    // 右键或中键拖动在任何工具下都可平移；平移工具左键同样平移
+    const isPanGesture = e.button === 1 || e.button === 2 || (e.button === 0 && st.tool === 'pan');
     e.preventDefault();
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -268,10 +243,10 @@ export default function CanvasView(): JSX.Element {
             ? styles.cursorSelect
             : styles.cursorBrush;
 
-  let hintText = '左键点击或拖动绘制 · 滚轮缩放 · 空格+左键平移';
+  let hintText = '左键点击或拖动绘制 · 右键拖动平移 · 滚轮缩放';
   if (pickActive) hintText = '拖动框选导出范围 · Enter 确认 · Esc 取消';
-  else if (tool === 'pan') hintText = '拖动平移视图 · 滚轮缩放 · 中键拖动始终可平移';
-  else if (tool === 'select') hintText = '拖动框选（支持反向）· Delete 清空选区 · Esc 取消';
+  else if (tool === 'pan') hintText = '左键拖动平移视图 · 右键/中键拖动随时可平移 · 滚轮缩放';
+  else if (tool === 'select') hintText = '拖动框选（支持反向）· Delete 清空选区 · Esc 取消 · 右键拖动平移';
 
   return (
     <div

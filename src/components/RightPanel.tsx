@@ -109,7 +109,7 @@ function ToolPropsSection(): JSX.Element {
 
       {tool === 'pan' && (
         <p className="hint">
-          左键拖动平移视图；任何工具下都可使用中键拖动或 空格 + 左键 临时平移，结束后恢复原工具且不产生笔迹。
+          左键拖动平移视图；任何工具下都可使用右键拖动或中键拖动临时平移，结束后恢复原工具且不产生笔迹。
         </p>
       )}
     </section>

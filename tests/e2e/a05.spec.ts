@@ -38,7 +38,7 @@ test.describe('A05 奇偶中线、缩放平移', () => {
     await verifyGuidesFor(page, 30, 31);
   });
 
-  test('滚轮指针缩放、按钮缩放、居中、适配；空格与中键拖动不留笔迹', async ({ page }) => {
+  test('滚轮指针缩放、按钮缩放、居中、适配；右键与中键拖动不留笔迹', async ({ page }) => {
     await gotoStart(page);
     await newFixed(page, 30, 31);
     await page.getByTestId('guide-v').click();
@@ -82,21 +82,17 @@ test.describe('A05 奇偶中线、缩放平移', () => {
     expect(vf.offsetX).toBeGreaterThanOrEqual(0);
     expect(vf.offsetY).toBeGreaterThanOrEqual(0);
 
-    // 空格 + 左键拖动：平移视图且不产生笔迹
+    // 右键拖动：任何工具下平移视图且不产生笔迹
     await page.getByTestId('tool-brush').click();
     await page.getByTestId('zoom-reset').click();
     await page.getByTestId('zoom-center').click();
     const before = await viewInfo(page);
     const a = await cellPoint(page, 8, 8);
     const b = await cellPoint(page, 12, 8);
-    // 模拟用户指针回到画布：焦点离开工具栏按钮，空格用于临时平移而非激活按钮
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.down('Space');
     await page.mouse.move(a.x, a.y);
-    await page.mouse.down();
+    await page.mouse.down({ button: 'right' });
     await page.mouse.move(b.x, b.y, { steps: 5 });
-    await page.mouse.up();
-    await page.keyboard.up('Space');
+    await page.mouse.up({ button: 'right' });
     const after = await viewInfo(page);
     expect(Math.abs(after.offsetX - before.offsetX - 4 * 28 * before.zoom)).toBeLessThan(3);
     await expect(page.getByTestId('tool-brush')).toHaveAttribute('aria-pressed', 'true');
