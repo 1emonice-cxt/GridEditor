@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { chooseColor, clickCell, expectCellColor, FIXTURES, gotoStart, newFixed } from './helpers';
+import fs from 'node:fs';
+import path from 'node:path';
+import { clickCell, expectCellColor, FIXTURES, gotoStart, newFixed } from './helpers';
 import {
   exportPngViaDownload,
   openFileViaChooser,
@@ -31,6 +33,9 @@ test.describe('部署后线上验证（GitHub Pages）', () => {
     await gotoStart(page);
     await expect(page).toHaveTitle('网格设计图编辑器');
     await expect(page.getByTestId('author-signature-start')).toHaveText('レモン氷');
+    const shotDir = path.resolve('test-results', 'pages-live');
+    fs.mkdirSync(shotDir, { recursive: true });
+    await page.screenshot({ path: path.join(shotDir, 'live-home.png') });
     expect(page.url()).toContain('/GridEditor/');
     const resources = await page.evaluate(() =>
       performance.getEntriesByType('resource').map((r) => (r as PerformanceResourceTiming).name),
@@ -57,10 +62,9 @@ test.describe('部署后线上验证（GitHub Pages）', () => {
     await expect(page.getByTestId('status-size')).toHaveText('固定图纸 3 × 2 格');
     await expectCellColor(page, 0, 0, '#579F58');
 
-    // 修改 → 等待草稿保存 → 刷新 → 恢复
-    await chooseColor(page, 'red');
+    // 修改 → 等待草稿保存 → 刷新 → 恢复（示例调色盘只有 g/w，默认选中 g）
     await clickCell(page, 1, 0);
-    await expectCellColor(page, 1, 0, '#E34D59');
+    await expectCellColor(page, 1, 0, '#579F58');
     await expect(page.getByTestId('save-state')).toContainText('未保存');
     await waitDraftSaved(page);
     page.on('dialog', (d) => {
@@ -71,7 +75,8 @@ test.describe('部署后线上验证（GitHub Pages）', () => {
     await page.getByTestId('draft-restore').first().click();
     await expect(page.getByTestId('editor-canvas')).toBeVisible();
     await expect(page.getByTestId('status-size')).toHaveText('固定图纸 3 × 2 格');
-    await expectCellColor(page, 1, 0, '#E34D59');
+    await expectCellColor(page, 1, 0, '#579F58');
+    await page.screenshot({ path: path.join(shotDir, 'live-editor-after-restore.png') });
 
     // PNG 导出
     await page.getByTestId('btn-export').click();

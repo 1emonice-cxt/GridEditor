@@ -166,7 +166,24 @@ Windows 双击启动器（`scripts/launcher.mjs` + 三个 `.cmd`）在本机逐�
 
 > 启动器属于本地便捷工具，不改变应用本身的 FR/NFR 行为；生产构建在自测过程中已按最新源码重新生成于 `dist/`。测试完成后已清理 `.launcher/` 运行目录，所有临时端口均已关闭。
 
-## 10. 结论
+## 10. GitHub Pages 部署与线上验证记录（2026-12-19 追加）
+
+| 项目 | 结果 |
+|---|---|
+| GitHub 仓库 | <https://github.com/1emonice-cxt/GridEditor>（Public，默认分支 `main`） |
+| GitHub Pages | <https://1emonice-cxt.github.io/GridEditor/>（Source: GitHub Actions，`build_type: workflow`，`https_enforced: true`） |
+| Actions 工作流 | <https://github.com/1emonice-cxt/GridEditor/actions/workflows/deploy.yml> |
+| 首次自动部署运行 | run `50496560902`（push 触发）结论 **success**：检出源码 → Node 22 → `npm ci` → `npm run typecheck` → `npm run test`（49 项）→ `npm run build` → configure-pages → upload-pages-artifact → deploy-pages 全部成功 |
+| 初始提交 | `8efe066`（95 个文件，15286 行；未提交 `GridEditor_Prompt/Spec`、`reference.png`、`node_modules`、`dist`、测试与运行产物） |
+| 推送方式 | `git push -u origin main` 正常推送，未使用强制推送 |
+| 线上资源检查 | 首页 HTTP 200（UTF-8 标题“网格设计图编辑器”）；`./assets/index-*.js`（326110 bytes）、`./assets/index-*.css`（21430 bytes）、`./favicon.svg` 均 HTTP 200；构建产物全部为相对路径，适配 `/GridEditor/` 子路径 |
+| 线上真实浏览器验证 | 以 `PW_BASE_URL=https://1emonice-cxt.github.io/GridEditor/` 运行 Playwright（Edge）：`pages-live.spec.ts` 通过——新建 12×12 图纸并绘制、保存 `.grid` 下载并解析校验、打开示例 `.grid`、修改后等待草稿并刷新恢复、导出 PNG（头部宽高与面板一致）、起始页与状态栏署名「レモン氷」、无控制台错误、无失败或 4xx 资源请求、无外部请求 |
+| 线上回归用例 | 同环境下既有端到端用例 11 项全部通过：`a01-a02`（2）、`a06`、`a07`、`a08`、`a09`、`a13`（2）、`quality`（3）；其中 `a08` 验证导出 PNG 尺寸/透明背景/辅助线不进入成图，`quality` 验证部署站点仍无外部请求 |
+| 线上截图 | `test-results/pages-live/live-home.png`、`live-editor-after-restore.png`（本地验证产物，已被 `.gitignore` 排除） |
+
+> 说明：`pages-live.spec.ts` 首次运行时失败是用例自身沿用了“red 色块”假设（示例工程调色盘仅有 g/w 两个颜色），修正用例后通过，非应用缺陷。此外，端到端测试仅在本机 Edge 运行，CI 流水线执行类型检查、单元测试与生产构建，保证失败时不发布；部署后更新只需 `git push` 到 `main`。
+
+## 11. 结论
 
 - 所有 49 项单元测试、25 项端到端测试、TypeScript 严格检查与生产构建均在本机实际执行并通过。
 - A01–A13 验收场景全部通过；FR-01–FR-18 均已实现，其中 FR-08 的 File System Access 授权写回分支因自动化环境限制仅完成代码实现与下载/取消等价路径验证。
