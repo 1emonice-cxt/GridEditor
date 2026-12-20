@@ -1,0 +1,164 @@
+.section {
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mainHint {
+  margin: 0;
+  font-size: 12px;
+  color: #1c5b43;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  line-height: 1.5;
+}
+
+.modeRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.modeBtn {
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.modeBtn:hover:not(:disabled) {
+  background: var(--panel-muted);
+}
+
+.modeActive {
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  color: #145239;
+}
+
+.subGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border-top: 1px dashed var(--border);
+  padding-top: 9px;
+}
+
+.stampRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.stampPreview {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.draftTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.previewWrap {
+  display: flex;
+  justify-content: center;
+  background: #f7faf8;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px;
+}
+
+.previewWrap canvas {
+  border-radius: 5px;
+  display: block;
+}
+
+.btnRow {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.colorTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.colorButtons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.fontSwatchGrid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.fontSwatch {
+  aspect-ratio: 1;
+  border-radius: 7px;
+  border: 2px solid rgba(36, 59, 53, 0.14);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.1s ease;
+}
+
+.fontSwatch:hover {
+  transform: scale(1.06);
+}
+
+.fontSwatchActive {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.colorRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.colorWell {
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: transparent;
+  flex: 0 0 auto;
+}

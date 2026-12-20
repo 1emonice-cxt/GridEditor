@@ -1,13 +1,20 @@
 import { z } from 'zod';
+import { validateStampText } from './annotations';
 import { ensureLegendEntries } from './doc';
-import { parseKey } from './geometry';
+import { parseKey, rectContains, rectsIntersect } from './geometry';
 import {
+  MAX_AREAS,
+  MAX_AREA_TEXT_LENGTH,
   MAX_CANVAS_AREA,
   MAX_CANVAS_DIM,
   MAX_CELLS,
   MAX_FILE_BYTES,
+  MAX_MARKS,
   PROJECT_FORMAT,
   PROJECT_VERSION,
+  SUPPORTED_PROJECT_VERSIONS,
+  type AreaAnnotation,
+  type CellText,
   type ExportArea,
   type ExportSettings,
   type GridDoc,
@@ -74,10 +81,46 @@ const legendSchema = z
         colorId: z.string().min(1).max(200),
         label: z.string().max(500),
         visible: z.boolean(),
+        // v3 新增标记图例字段：旧文件缺少时按空说明、显示补齐
+        markLabel: z.string().max(500).optional(),
+        markVisible: z.boolean().optional(),
       })
       .strict(),
   )
   .max(4096);
+
+const colorModeSchema = z.enum(['auto', 'custom']);
+const annotationColorSchema = z.union([hexColor, z.null()]).optional();
+
+const annotationCellSchema = z
+  .object({
+    x: safeInt,
+    y: safeInt,
+    text: z.string().max(64),
+    colorMode: colorModeSchema,
+    color: annotationColorSchema,
+  })
+  .strict();
+
+const annotationAreaSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    x: safeInt,
+    y: safeInt,
+    width: boundedInt(1, Number.MAX_SAFE_INTEGER),
+    height: boundedInt(1, Number.MAX_SAFE_INTEGER),
+    text: z.string().max(MAX_AREA_TEXT_LENGTH),
+    colorMode: colorModeSchema,
+    color: annotationColorSchema,
+  })
+  .strict();
+
+const annotationsSchema = z
+  .object({
+    cells: z.array(annotationCellSchema).max(MAX_CELLS),
+    areas: z.array(annotationAreaSchema).max(MAX_AREAS),
+  })
+  .strict();
 
 const areaSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('full') }).strict(),
@@ -107,6 +150,9 @@ const exportSchema = z
     background: backgroundSchema,
     showLegend: z.boolean(),
     showCounts: z.boolean(),
+    // v3 新增：旧文件缺少时按新默认（横向版式、2× 清晰度）补齐
+    layout: z.enum(['horizontal', 'vertical']).optional(),
+    scale: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   })
   .strict();
 
@@ -124,10 +170,16 @@ const canvasSchema = z.discriminatedUnion('mode', [
 const projectSchema = z
   .object({
     format: z.literal(PROJECT_FORMAT),
-    version: z.literal(PROJECT_VERSION),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     canvas: canvasSchema,
     palette: paletteSchema,
     cells: z.array(z.tuple([safeInt, safeInt, z.string().min(1).max(200)])),
+    annotations: annotationsSchema.optional(),
+    // v3 新增：标记（交叉点圆点），旧版缺少时按空集合读取
+    marks: z
+      .array(z.tuple([safeInt, safeInt, z.string().min(1).max(200)]))
+      .max(MAX_MARKS)
+      .optional(),
     legend: legendSchema,
     export: exportSchema,
   })
@@ -162,11 +214,11 @@ export function parseProjectFile(text: string, byteLength?: number): GridDoc {
   if (obj.format !== PROJECT_FORMAT) {
     throw new ProjectFileError('invalid-structure', '文件损坏：格式标识不是 grid-design');
   }
-  if (obj.version !== PROJECT_VERSION) {
+  if (obj.version !== 1 && obj.version !== 2 && obj.version !== 3) {
     if (typeof obj.version === 'number') {
       throw new ProjectFileError(
         'unsupported-version',
-        `版本不支持：文件版本 ${obj.version}，当前仅支持版本 ${PROJECT_VERSION}`,
+        `版本不支持：文件版本 ${obj.version}，当前支持版本 ${SUPPORTED_PROJECT_VERSIONS.join('、')}`,
       );
     }
     throw new ProjectFileError('invalid-structure', '文件损坏：缺少有效的版本号');
@@ -228,6 +280,122 @@ export function parseProjectFile(text: string, byteLength?: number): GridDoc {
     cells.set(key, colorId);
   }
 
+  // 标注（v2）：单格标注与区域文字；旧版 v1 缺少 annotations 按空集合读取
+  const annData = data.annotations ?? { cells: [], areas: [] };
+  const cellTexts = new Map<string, CellText>();
+  for (const item of annData.cells) {
+    if (data.canvas.mode === 'fixed') {
+      if (
+        item.x < 0 ||
+        item.y < 0 ||
+        item.x >= data.canvas.width ||
+        item.y >= data.canvas.height
+      ) {
+        throw new ProjectFileError(
+          'out-of-bounds',
+          `坐标越界：单格标注 (${item.x}, ${item.y}) 超出固定图纸 ${data.canvas.width}×${data.canvas.height} 范围`,
+        );
+      }
+    }
+    const checked = validateStampText(item.text);
+    if (!checked.ok) {
+      throw new ProjectFileError('invalid-structure', `文件损坏：单格标注内容无效（${item.text}）：${checked.error}`);
+    }
+    if (item.colorMode === 'custom' && !item.color) {
+      throw new ProjectFileError('invalid-structure', '文件损坏：单格标注使用自定义颜色但缺少颜色值');
+    }
+    const key = `${item.x},${item.y}`;
+    if (cellTexts.has(key)) {
+      throw new ProjectFileError('invalid-structure', `文件损坏：单格标注坐标重复 (${item.x}, ${item.y})`);
+    }
+    cellTexts.set(key, {
+      text: checked.char,
+      colorMode: item.colorMode,
+      customColor: item.colorMode === 'custom' ? item.color! : null,
+    });
+  }
+
+  const areas: AreaAnnotation[] = [];
+  const areaIdSet = new Set<string>();
+  for (const item of annData.areas) {
+    if (!areaIdSet.has(item.id)) {
+      areaIdSet.add(item.id);
+    } else {
+      throw new ProjectFileError('invalid-structure', `文件损坏：区域标注 ID 重复（${item.id}）`);
+    }
+    if (data.canvas.mode === 'fixed') {
+      if (
+        item.x < 0 ||
+        item.y < 0 ||
+        item.x + item.width > data.canvas.width ||
+        item.y + item.height > data.canvas.height
+      ) {
+        throw new ProjectFileError(
+          'out-of-bounds',
+          `坐标越界：区域标注「${item.id}」超出固定图纸 ${data.canvas.width}×${data.canvas.height} 范围`,
+        );
+      }
+    }
+    if (item.text.trim() === '') {
+      throw new ProjectFileError('invalid-structure', `文件损坏：区域标注「${item.id}」文字不能为空`);
+    }
+    if (item.colorMode === 'custom' && !item.color) {
+      throw new ProjectFileError('invalid-structure', `文件损坏：区域标注「${item.id}」使用自定义颜色但缺少颜色值`);
+    }
+    const area: AreaAnnotation = {
+      id: item.id,
+      x: item.x,
+      y: item.y,
+      width: item.width,
+      height: item.height,
+      text: item.text,
+      colorMode: item.colorMode,
+      customColor: item.colorMode === 'custom' ? item.color! : null,
+    };
+    for (const other of areas) {
+      if (rectsIntersect(area, other)) {
+        throw new ProjectFileError(
+          'invalid-structure',
+          `文件损坏：区域标注重叠（${other.id} 与 ${area.id}）`,
+        );
+      }
+    }
+    for (const key of cellTexts.keys()) {
+      const [x, y] = parseKey(key);
+      if (rectContains(area, x, y)) {
+        throw new ProjectFileError(
+          'invalid-structure',
+          `文件损坏：区域标注「${area.id}」覆盖了单格标注 (${x}, ${y})`,
+        );
+      }
+    }
+    areas.push(area);
+  }
+
+  // 标记（v3）：交叉点圆点；固定图纸顶点范围为 0..W、0..H（含两端）
+  const marks = new Map<string, string>();
+  for (const [x, y, colorId] of data.marks ?? []) {
+    if (data.canvas.mode === 'fixed') {
+      if (x < 0 || y < 0 || x > data.canvas.width || y > data.canvas.height) {
+        throw new ProjectFileError(
+          'out-of-bounds',
+          `坐标越界：标记 (${x}, ${y}) 超出固定图纸 ${data.canvas.width}×${data.canvas.height} 的交叉点范围`,
+        );
+      }
+    }
+    if (!idSet.has(colorId)) {
+      throw new ProjectFileError(
+        'invalid-color',
+        `颜色引用无效：标记 (${x}, ${y}) 引用了不存在的颜色 ${colorId}`,
+      );
+    }
+    const key = `${x},${y}`;
+    if (marks.has(key)) {
+      throw new ProjectFileError('invalid-structure', `文件损坏：标记坐标重复 (${x}, ${y})`);
+    }
+    marks.set(key, colorId);
+  }
+
   // 图例：颜色引用有效、每色一条
   const legendIds = new Set<string>();
   for (const item of data.legend) {
@@ -241,7 +409,13 @@ export function parseProjectFile(text: string, byteLength?: number): GridDoc {
   }
   const legend: LegendEntry[] = ensureLegendEntries(
     palette,
-    data.legend.map((l) => ({ colorId: l.colorId, label: l.label, visible: l.visible })),
+    data.legend.map((l) => ({
+      colorId: l.colorId,
+      label: l.label,
+      visible: l.visible,
+      markLabel: l.markLabel ?? '',
+      markVisible: l.markVisible ?? true,
+    })),
   );
 
   // 导出设置语义检查
@@ -280,6 +454,8 @@ export function parseProjectFile(text: string, byteLength?: number): GridDoc {
     background: data.export.background,
     showLegend: data.export.showLegend,
     showCounts: data.export.showCounts,
+    layout: data.export.layout ?? 'horizontal',
+    scale: data.export.scale ?? 2,
   };
 
   return {
@@ -288,6 +464,9 @@ export function parseProjectFile(text: string, byteLength?: number): GridDoc {
     height: data.canvas.mode === 'fixed' ? data.canvas.height : 0,
     palette,
     cells,
+    cellTexts,
+    areas,
+    marks,
     legend,
     export: exportSettings,
   };
@@ -301,6 +480,45 @@ export function serializeProject(doc: GridDoc): string {
     sortedCells.push([x, y, colorId]);
   }
   sortedCells.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+
+  const sortedCellTexts: Array<{
+    x: number;
+    y: number;
+    text: string;
+    colorMode: 'auto' | 'custom';
+    color: string | null;
+  }> = [];
+  for (const [key, t] of doc.cellTexts) {
+    const [x, y] = parseKey(key);
+    sortedCellTexts.push({
+      x,
+      y,
+      text: t.text,
+      colorMode: t.colorMode,
+      color: t.colorMode === 'custom' && t.customColor ? t.customColor.toUpperCase() : null,
+    });
+  }
+  sortedCellTexts.sort((a, b) => a.y - b.y || a.x - b.x);
+
+  const sortedAreas = [...doc.areas]
+    .sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id))
+    .map((a) => ({
+      id: a.id,
+      x: a.x,
+      y: a.y,
+      width: a.width,
+      height: a.height,
+      text: a.text,
+      colorMode: a.colorMode,
+      color: a.colorMode === 'custom' && a.customColor ? a.customColor.toUpperCase() : null,
+    }));
+
+  const sortedMarks: Array<[number, number, string]> = [];
+  for (const [key, colorId] of doc.marks) {
+    const [x, y] = key.split(',').map(Number);
+    sortedMarks.push([x, y, colorId]);
+  }
+  sortedMarks.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
 
   const area =
     doc.export.area.mode === 'custom'
@@ -322,7 +540,15 @@ export function serializeProject(doc: GridDoc): string {
         : { mode: 'infinite' },
     palette: doc.palette.map((c) => ({ id: c.id, hex: c.hex.toUpperCase() })),
     cells: sortedCells,
-    legend: doc.legend.map((l) => ({ colorId: l.colorId, label: l.label, visible: l.visible })),
+    annotations: { cells: sortedCellTexts, areas: sortedAreas },
+    marks: sortedMarks,
+    legend: doc.legend.map((l) => ({
+      colorId: l.colorId,
+      label: l.label,
+      visible: l.visible,
+      markLabel: l.markLabel,
+      markVisible: l.markVisible,
+    })),
     export: {
       title: doc.export.title,
       description: doc.export.description,
@@ -337,6 +563,8 @@ export function serializeProject(doc: GridDoc): string {
         doc.export.background === 'transparent' ? 'transparent' : doc.export.background.toUpperCase(),
       showLegend: doc.export.showLegend,
       showCounts: doc.export.showCounts,
+      layout: doc.export.layout,
+      scale: doc.export.scale,
     },
   };
   return JSON.stringify(obj, null, 2);

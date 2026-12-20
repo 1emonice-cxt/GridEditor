@@ -1,6 +1,7 @@
 # 私有/本地参考资料（保留在本地，不提交到公开仓库）
 GridEditor_Prompt*.md
 GridEditor_Spec*.md
+GridEditor_Update*.md
 reference.png
 
 # 依赖与构建产物

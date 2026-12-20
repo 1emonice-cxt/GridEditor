@@ -108,6 +108,9 @@ test('NFR-03 约 2048×2048 级 PNG 编码中位数 ≤ 3s', async ({ page }) =>
       background: '#FAFAF2',
       showLegend: false,
       showCounts: false,
+      // 固定使用旧版纵向版式与 1× 清晰度，保持 2195×2179 的性能基准可比
+      layout: 'vertical',
+      scale: 1,
     };
     const measurer = drawMod.createCanvasMeasurer();
     const layout = layoutMod.layoutExport(doc, settings, measurer);

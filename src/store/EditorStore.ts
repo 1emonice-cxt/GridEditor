@@ -1,11 +1,30 @@
 import { applyCommand, History, makeEntry } from '../core/history';
 import {
+  StampSession,
+  areaConflict,
+  findAreaById,
+  makeAreaId,
+  planAreaCreate,
+  planAreaUpdate,
+  planDeleteAnnotation,
+  resolveStampInput,
+  type AnnotationHit,
+} from '../core/annotations';
+import { layoutAreaText } from '../core/annotationText';
+import {
+  MarkSession,
+  getMark,
+  planDeleteMark,
+  resolveMarkColorId,
+} from '../core/marks';
+import {
   findColorByHex,
   makeColorId,
   normalizeHex,
 } from '../core/colors';
 import { createDoc, computeBounds, countColorInRange } from '../core/doc';
-import { clampRectToDoc, normalizeRect, rectsEqual } from '../core/geometry';
+import type { TextMeasurer } from '../core/exportLayout';
+import { clampRectToDoc, keyOf, normalizeRect, rectsEqual } from '../core/geometry';
 import {
   StrokeSession,
   planClearRect,
@@ -21,8 +40,18 @@ import {
   ProjectFileError,
   serializeProject,
 } from '../core/projectFile';
-import { MAX_CANVAS_AREA, MAX_CANVAS_DIM } from '../core/types';
-import type { Command, ExportArea, ExportSettings, GridDoc, Rect, Tool } from '../core/types';
+import { MAX_AREAS, MAX_CANVAS_AREA, MAX_CANVAS_DIM, MAX_MARKS } from '../core/types';
+import type {
+  AreaAnnotation,
+  CellText,
+  Command,
+  ExportArea,
+  ExportSettings,
+  GridDoc,
+  Rect,
+  TextColorMode,
+  Tool,
+} from '../core/types';
 import {
   FileOpError,
   canUseFileSystemAccess,
@@ -36,6 +65,8 @@ import { deleteDraft, makeDraftId, putDraft, type DraftRecord } from '../service
 import {
   createInitialState,
   makeId,
+  type AnnotateMode,
+  type AreaDraft,
   type DialogState,
   type EditorState,
   type Toast,
@@ -55,6 +86,8 @@ export class EditorStore {
   private listeners = new Set<() => void>();
   private history = new History();
   private stroke: StrokeSession | null = null;
+  private stamp: StampSession | null = null;
+  private markSession: MarkSession | null = null;
   private selAnchor: [number, number] | null = null;
   private toastSeq = 0;
   private toastTimers = new Map<number, number>();
@@ -329,6 +362,9 @@ export class EditorStore {
       : doc.palette[0]?.id ?? 'green-dark';
     this.selAnchor = null;
     this.stroke = null;
+    this.stamp = null;
+    this.markSession = null;
+    const markColorId = doc.palette.some((c) => c.id === 'red') ? 'red' : doc.palette[0]?.id ?? 'red';
     this.state = {
       ...this.state,
       screen: 'editor',
@@ -348,6 +384,15 @@ export class EditorStore {
       pointer: null,
       showGuideH: false,
       showGuideV: false,
+      annotateMode: 'cell',
+      stampInput: '★',
+      stampChar: '★',
+      stampError: null,
+      annotationColorMode: 'auto',
+      annotationCustomColor: '#111111',
+      areaDraft: null,
+      markColorId,
+      markHover: null,
       view: { zoom: 1, offsetX: 0, offsetY: 0 },
       pendingFit: true,
       draftStatus: { state: 'idle' },
@@ -574,6 +619,7 @@ export class EditorStore {
     this.history.clear();
     this.selAnchor = null;
     this.stroke = null;
+    this.markSession = null;
     this.discardProjectDraft(prev.sessionId, prev.projectId);
     this.cancelAutosaveTimers();
     this.state = {
@@ -589,6 +635,7 @@ export class EditorStore {
       selection: null,
       dragSelection: null,
       pointer: null,
+      markHover: null,
       exportOpen: false,
       pickArea: { active: false, rect: null },
       pendingFit: true,
@@ -643,6 +690,8 @@ export class EditorStore {
 
   undo(): void {
     if (this.stroke) this.endStroke();
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
     const r = this.history.undo(this.state.doc);
     if (!r) return;
     this.syncHistoryFlags();
@@ -654,6 +703,8 @@ export class EditorStore {
 
   redo(): void {
     if (this.stroke) this.endStroke();
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
     const r = this.history.redo(this.state.doc);
     if (!r) return;
     this.syncHistoryFlags();
@@ -665,6 +716,8 @@ export class EditorStore {
 
   setTool(tool: Tool): void {
     if (this.stroke) this.endStroke();
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
     if (this.selAnchor) {
       this.selAnchor = null;
       this.state = { ...this.state, dragSelection: null };
@@ -674,6 +727,16 @@ export class EditorStore {
       // 切换笔刷或橡皮时退出选区
       patch.selection = null;
       patch.dragSelection = null;
+    }
+    // 切换离开标注工具时取消未确认的区域草稿（原标注保持不变）
+    if (tool !== 'annotate' && this.state.areaDraft) {
+      patch.areaDraft = null;
+    }
+    // 标记工具：清理悬停预览；当前所选颜色不在调色盘时回退到可用颜色
+    patch.markHover = null;
+    if (tool === 'mark') {
+      const resolved = resolveMarkColorId(this.state.doc, this.state.markColorId);
+      if (resolved && resolved !== this.state.markColorId) patch.markColorId = resolved;
     }
     this.set(patch);
   }
@@ -698,7 +761,7 @@ export class EditorStore {
     }
     const id = makeColorId(this.state.doc.palette, hex);
     this.state.doc.palette.push({ id, hex });
-    this.state.doc.legend.push({ colorId: id, label: '', visible: true });
+    this.state.doc.legend.push({ colorId: id, label: '', visible: true, markLabel: '', markVisible: true });
     this.state.colorId = id;
     this.commitChange();
     return { ok: true, id, added: true };
@@ -742,6 +805,274 @@ export class EditorStore {
     return this.stroke !== null;
   }
 
+  /* ---------- 标注：输入、盖印与区域文字（FR-19/20） ---------- */
+
+  setAnnotateMode(mode: AnnotateMode): void {
+    if (this.state.annotateMode === mode) return;
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
+    this.selAnchor = null;
+    const patch: Partial<EditorState> = {
+      annotateMode: mode,
+      selection: null,
+      dragSelection: null,
+    };
+    if (this.state.areaDraft) patch.areaDraft = null;
+    this.set(patch);
+  }
+
+  setStampInput(raw: string): void {
+    const checked = resolveStampInput(raw);
+    this.set({
+      stampInput: raw,
+      stampChar: checked.ok ? checked.char : null,
+      stampError: checked.ok ? null : checked.error,
+    });
+  }
+
+  setAnnotationColorStyle(
+    mode: TextColorMode,
+    customColor?: string,
+  ): { ok: true } | { ok: false; error: string } {
+    if (mode === 'custom') {
+      const hex = normalizeHex(customColor ?? this.state.annotationCustomColor);
+      if (!hex) return { ok: false, error: '请输入六位 HEX 颜色，例如 #FFFFFF' };
+      this.set({ annotationColorMode: 'custom', annotationCustomColor: hex });
+      return { ok: true };
+    }
+    this.set({ annotationColorMode: 'auto' });
+    return { ok: true };
+  }
+
+  beginStampStroke(x: number, y: number): void {
+    if (this.state.screen !== 'editor') return;
+    if (this.state.tool !== 'annotate' || this.state.annotateMode !== 'cell') return;
+    if (this.state.areaDraft) return;
+    const char = this.state.stampChar;
+    if (!char) return;
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
+    const value: CellText = {
+      text: char,
+      colorMode: this.state.annotationColorMode,
+      customColor:
+        this.state.annotationColorMode === 'custom' ? this.state.annotationCustomColor : null,
+    };
+    this.stamp = new StampSession(this.state.doc, value);
+    this.stamp.strokeTo(x, y);
+    this.bumpRender();
+  }
+
+  continueStampStroke(x: number, y: number): void {
+    if (!this.stamp) return;
+    this.stamp.strokeTo(x, y);
+    this.bumpRender();
+  }
+
+  /** 结束本次连续盖印：一次按下至释放占一条历史；无实际变化不写历史 */
+  endStampStroke(): void {
+    if (!this.stamp) return;
+    const cmd = this.stamp.finish();
+    this.stamp = null;
+    if (cmd && cmd.type === 'cellTexts' && cmd.changes.length > 0) {
+      this.history.push(makeEntry('标注盖印', cmd));
+      this.syncHistoryFlags();
+      this.commitChange();
+    } else {
+      this.emit();
+    }
+  }
+
+  get isStamping(): boolean {
+    return this.stamp !== null;
+  }
+
+  /* ---------- 标记：交叉点实心圆点 ---------- */
+
+  setMarkColor(colorId: string): void {
+    if (!this.state.doc.palette.some((c) => c.id === colorId)) return;
+    this.set({ markColorId: colorId });
+  }
+
+  /** 悬停的最近交叉点（仅用于预览，不写入文档） */
+  setMarkHover(pos: { x: number; y: number } | null): void {
+    const cur = this.state.markHover;
+    if (cur === null && pos === null) return;
+    if (cur && pos && cur.x === pos.x && cur.y === pos.y) return;
+    this.set({ markHover: pos });
+  }
+
+  beginMarkStroke(x: number, y: number): void {
+    if (this.state.screen !== 'editor') return;
+    if (this.state.tool !== 'mark') return;
+    if (this.markSession) this.endMarkStroke();
+    const colorId = resolveMarkColorId(this.state.doc, this.state.markColorId);
+    if (!colorId) return;
+    if (getMark(this.state.doc, x, y) === null && this.state.doc.marks.size >= MAX_MARKS) {
+      this.toast('error', `标记数量已达上限（${MAX_MARKS.toLocaleString()}）`);
+      return;
+    }
+    this.markSession = new MarkSession(this.state.doc, colorId);
+    this.markSession.strokeTo(x, y);
+    this.bumpRender();
+  }
+
+  continueMarkStroke(x: number, y: number): void {
+    if (!this.markSession) return;
+    this.markSession.strokeTo(x, y);
+    this.bumpRender();
+  }
+
+  /** 结束本次连续标记：一次按下至释放占一条历史；无实际变化不写历史 */
+  endMarkStroke(): void {
+    if (!this.markSession) return;
+    const session = this.markSession;
+    const cmd = session.finish();
+    this.markSession = null;
+    if (cmd && cmd.type === 'marks' && cmd.changes.length > 0) {
+      this.history.push(makeEntry('放置标记', cmd));
+      this.syncHistoryFlags();
+      this.commitChange();
+    } else {
+      this.emit();
+    }
+    if (session.limitReached) {
+      this.toast('error', `标记数量已达上限（${MAX_MARKS.toLocaleString()}），部分标记未放置`);
+    }
+  }
+
+  get isMarking(): boolean {
+    return this.markSession !== null;
+  }
+
+  /** 删除指定交叉点上的标记（仅在标记工具下有效）。返回是否删除成功 */
+  deleteMark(x: number, y: number): boolean {
+    if (this.state.tool !== 'mark') return false;
+    if (this.markSession) this.endMarkStroke();
+    if (getMark(this.state.doc, x, y) === null) return false;
+    const cmd = planDeleteMark(this.state.doc, x, y);
+    if (!cmd) return false;
+    this.executeCommand('删除标记', cmd);
+    return true;
+  }
+
+  /* ---------- 区域文字草稿 ---------- */
+
+  beginAreaDraftFromSelection(): { ok: true } | { ok: false; error: string } {
+    const sel = this.state.selection;
+    if (!sel) return { ok: false, error: '请先在画布上框选一个有效矩形区域' };
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
+    this.selAnchor = null;
+    const draft: AreaDraft = {
+      id: null,
+      rect: { ...sel },
+      text: '',
+      colorMode: this.state.annotationColorMode,
+      customColor: this.state.annotationCustomColor,
+    };
+    this.set({ areaDraft: draft, selection: null, dragSelection: null });
+    return { ok: true };
+  }
+
+  beginEditArea(areaId: string): boolean {
+    const area = findAreaById(this.state.doc, areaId);
+    if (!area) return false;
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
+    this.selAnchor = null;
+    const draft: AreaDraft = {
+      id: area.id,
+      rect: { x: area.x, y: area.y, width: area.width, height: area.height },
+      text: area.text,
+      colorMode: area.colorMode,
+      customColor: area.customColor ?? this.state.annotationCustomColor,
+    };
+    this.set({ areaDraft: draft, selection: null, dragSelection: null });
+    return true;
+  }
+
+  updateAreaDraft(patch: Partial<Pick<AreaDraft, 'text' | 'colorMode' | 'customColor'>>): void {
+    if (!this.state.areaDraft) return;
+    this.set({ areaDraft: { ...this.state.areaDraft, ...patch } });
+  }
+
+  cancelAreaDraft(): void {
+    if (!this.state.areaDraft) return;
+    this.set({ areaDraft: null, selection: null, dragSelection: null });
+  }
+
+  confirmAreaDraft(
+    measurer: TextMeasurer,
+  ): { ok: true; unchanged?: boolean } | { ok: false; error: string } {
+    const draft = this.state.areaDraft;
+    if (!draft) return { ok: false, error: '当前没有待确认的区域标注' };
+    if (draft.colorMode === 'custom' && !normalizeHex(draft.customColor)) {
+      return { ok: false, error: '自定义字体颜色无效，请输入六位 HEX 颜色' };
+    }
+    const conflict = areaConflict(this.state.doc, draft.rect, draft.id);
+    if (conflict) {
+      return {
+        ok: false,
+        error:
+          conflict.kind === 'area'
+            ? '区域与已有区域标注重叠：请调整选区或取消'
+            : `区域覆盖了单格标注 (${conflict.x}, ${conflict.y})：请调整选区或取消`,
+      };
+    }
+    const lay = layoutAreaText(draft.text, draft.rect.width, draft.rect.height, measurer);
+    if (!lay.ok) return { ok: false, error: lay.message };
+    const customColor = draft.colorMode === 'custom' ? normalizeHex(draft.customColor) : null;
+    const after: AreaAnnotation = {
+      id: draft.id ?? makeAreaId(this.state.doc),
+      x: draft.rect.x,
+      y: draft.rect.y,
+      width: draft.rect.width,
+      height: draft.rect.height,
+      text: draft.text,
+      colorMode: draft.colorMode,
+      customColor,
+    };
+    if (draft.id !== null) {
+      const before = findAreaById(this.state.doc, draft.id);
+      if (!before) return { ok: false, error: '正在编辑的标注已不存在' };
+      const cmd = planAreaUpdate(this.state.doc, draft.id, after);
+      this.set({ areaDraft: null, selection: null, dragSelection: null });
+      if (!cmd) return { ok: true, unchanged: true };
+      this.executeCommand('编辑区域标注', cmd);
+      this.toast('success', '已更新区域标注');
+      return { ok: true };
+    }
+    if (this.state.doc.areas.length >= MAX_AREAS) {
+      return { ok: false, error: `区域标注数量已达上限（${MAX_AREAS}）` };
+    }
+    const cmd = planAreaCreate(after);
+    if (!cmd) return { ok: false, error: '无法创建区域标注' };
+    this.set({ areaDraft: null, selection: null, dragSelection: null });
+    this.executeCommand('添加区域标注', cmd);
+    this.toast('success', `已添加区域标注（${after.width} × ${after.height}）`);
+    return { ok: true };
+  }
+
+  /** 删除命中的标注（区域任一格或单格）。返回是否删除成功 */
+  deleteAnnotation(hit: AnnotationHit): boolean {
+    if (this.state.tool !== 'annotate') return false;
+    if (this.state.areaDraft) return false;
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
+    if (hit.kind === 'area') {
+      if (!findAreaById(this.state.doc, hit.id)) return false;
+    } else if (!this.state.doc.cellTexts.has(keyOf(hit.x, hit.y))) {
+      return false;
+    }
+    const cmd = planDeleteAnnotation(this.state.doc, hit);
+    if (!cmd) return false;
+    this.executeCommand(hit.kind === 'area' ? '删除区域标注' : '删除单格标注', cmd);
+    return true;
+  }
+
+  // __ANNOT_PART2__
+
   /* ---------- 选区与批量操作 ---------- */
 
   private clampSelPoint(x: number, y: number): [number, number] {
@@ -755,7 +1086,13 @@ export class EditorStore {
 
   beginSelect(x: number, y: number): void {
     if (this.stroke) this.endStroke();
-    if (this.state.tool !== 'select') return;
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
+    const annotateAreaDrag =
+      this.state.tool === 'annotate' &&
+      this.state.annotateMode === 'area' &&
+      this.state.areaDraft === null;
+    if (this.state.tool !== 'select' && !annotateAreaDrag) return;
     const [px, py] = this.clampSelPoint(x, y);
     this.selAnchor = [px, py];
     const rect = clampRectToDoc(this.state.doc, normalizeRect(px, py, px, py));
@@ -869,6 +1206,9 @@ export class EditorStore {
     deltas: ExtendDeltas,
   ): { ok: true; newWidth: number; newHeight: number } | { ok: false; error: string } {
     if (this.stroke) this.endStroke();
+    if (this.stamp) this.endStampStroke();
+    if (this.markSession) this.endMarkStroke();
+    if (this.state.areaDraft) return { ok: false, error: '请先确认或取消当前区域标注输入' };
     const check = validateExtend(this.state.doc, deltas);
     if (!check.ok) return { ok: false, error: check.error };
     const plan = planExtend(this.state.doc, this.state.selection, deltas);
@@ -1061,6 +1401,21 @@ export class EditorStore {
     const entry = this.state.doc.legend.find((l) => l.colorId === colorId);
     if (!entry) return;
     entry.visible = !entry.visible;
+    this.commitChange();
+  }
+
+  /** 标记图例说明（仅用于导出时的交叉点图例；留空不输出） */
+  updateMarkLegendLabel(colorId: string, label: string): void {
+    const entry = this.state.doc.legend.find((l) => l.colorId === colorId);
+    if (!entry || entry.markLabel === label) return;
+    entry.markLabel = label;
+    this.commitChange();
+  }
+
+  toggleMarkLegendVisible(colorId: string): void {
+    const entry = this.state.doc.legend.find((l) => l.colorId === colorId);
+    if (!entry) return;
+    entry.markVisible = !entry.markVisible;
     this.commitChange();
   }
 

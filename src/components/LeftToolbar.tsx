@@ -1,4 +1,4 @@
-import { Brush, Eraser, Move, Square } from 'lucide-react';
+import { Brush, CircleDot, Eraser, Move, Square, Type } from 'lucide-react';
 import { store } from '../store/EditorStore';
 import { useEditor } from '../store/useEditor';
 import type { Tool } from '../core/types';
@@ -25,7 +25,9 @@ const TOOLS: Array<{ id: Tool; label: string; keyHint: string; description: stri
   { id: 'brush', label: '笔刷', keyHint: 'B', description: '笔刷：左键点击或拖动上色' },
   { id: 'eraser', label: '橡皮', keyHint: 'E', description: '橡皮擦：擦除为空白格' },
   { id: 'select', label: '选区', keyHint: 'M', description: '矩形选区：拖动框选，可填充或清空' },
-  { id: 'pan', label: '平移', keyHint: 'H', description: '平移工具：拖动移动视图' },
+  { id: 'annotate', label: '标注', keyHint: 'T', description: '标注（T）：左键盖印或拖出区域文字 · 右键单击删除标注 · 右键拖动画布' },
+  { id: 'mark', label: '标记', keyHint: 'G', description: '标记（G）：左键在方格交叉点放置实心圆点 · 右键单击删除标记 · 右键拖动画布' },
+  { id: 'pan', label: '平移', keyHint: 'H', description: '平移工具：左键拖动移动视图 · 右键/中键拖动随时可平移' },
 ];
 
 export default function LeftToolbar(): JSX.Element {
@@ -37,6 +39,8 @@ export default function LeftToolbar(): JSX.Element {
     if (id === 'brush') return <Brush size={19} aria-hidden="true" />;
     if (id === 'eraser') return <Eraser size={19} aria-hidden="true" />;
     if (id === 'select') return <Square size={18} aria-hidden="true" />;
+    if (id === 'annotate') return <Type size={19} aria-hidden="true" />;
+    if (id === 'mark') return <CircleDot size={19} aria-hidden="true" />;
     return <Move size={19} aria-hidden="true" />;
   };
 

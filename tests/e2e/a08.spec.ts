@@ -29,12 +29,12 @@ test('A08 导出面板：长注释换行不截断；隐藏空白/关闭边框；
   expect(hLong).toBeGreaterThan(h0);
   await expect(page.getByTestId('export-error')).toHaveCount(0);
 
-  // 署名留空不占空间；填写后增加 34 + 32 = 66 px；再次留空恢复
+  // 署名留空不占空间；填写后右侧文字列增加 24（块间距）+ 32（署名行高），默认 2× 清晰度 → 像素增加 112
   await page.getByTestId('export-desc').fill('短注释');
   const hNoSig = parsePixelText(await pixelText()).height;
   await page.getByTestId('export-signature').fill('示例署名');
   const hSig = parsePixelText(await pixelText()).height;
-  expect(hSig - hNoSig).toBe(66);
+  expect(hSig - hNoSig).toBe((24 + 32) * 2);
   await page.getByTestId('export-signature').fill('');
   expect(parsePixelText(await pixelText()).height).toBe(hNoSig);
 

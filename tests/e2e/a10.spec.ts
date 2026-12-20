@@ -16,7 +16,7 @@ test('A10 无限空图自动裁剪给出引导；极远两点导出被提前阻�
 
   // 空图自动裁剪：提示并禁用导出
   await page.getByTestId('btn-export').click();
-  await expect(page.getByTestId('export-error')).toContainText('没有有色格');
+  await expect(page.getByTestId('export-error')).toContainText('没有可导出的内容');
   await expect(page.getByTestId('export-empty-hint')).toBeVisible();
   await expect(page.getByTestId('export-area-mode')).toHaveValue('bounds');
   await expect(page.getByTestId('export-save')).toBeDisabled();

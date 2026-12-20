@@ -120,11 +120,32 @@ export function parsePixelText(text: string): { width: number; height: number } 
 }
 
 export function parseGridJson(text: string): {
+  version: number;
   canvas: { mode: string; width?: number; height?: number };
   palette: Array<{ id: string; hex: string }>;
   cells: Array<[number, number, string]>;
-  legend: Array<{ colorId: string; label: string; visible: boolean }>;
+  marks?: Array<[number, number, string]>;
+  legend: Array<{
+    colorId: string;
+    label: string;
+    visible: boolean;
+    markLabel?: string;
+    markVisible?: boolean;
+  }>;
   export: Record<string, unknown>;
+  annotations?: {
+    cells: Array<{ x: number; y: number; text: string; colorMode: string; color: string | null }>;
+    areas: Array<{
+      id: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      text: string;
+      colorMode: string;
+      color: string | null;
+    }>;
+  };
 } {
   return JSON.parse(text) as never;
 }

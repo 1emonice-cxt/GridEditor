@@ -93,7 +93,13 @@ describe('工程文件解析与序列化', () => {
     expect(doc.palette[0].hex).toBe('#579F58');
     expect(doc.export.background).toBe('#FAFAF2');
     expect(doc.legend).toHaveLength(2);
-    expect(doc.legend[1]).toEqual({ colorId: 'w', label: '', visible: true });
+    expect(doc.legend[1]).toEqual({
+      colorId: 'w',
+      label: '',
+      visible: true,
+      markLabel: '',
+      markVisible: true,
+    });
   });
 
   it('无限模式允许负坐标并拒绝 full 导出范围', () => {
@@ -120,7 +126,7 @@ describe('工程文件解析与序列化', () => {
     wrongFormat.format = 'other';
     expectCode(() => parseProjectFile(JSON.stringify(wrongFormat)), 'invalid-structure');
     const future = clone(EXAMPLE) as Record<string, unknown>;
-    future.version = 2;
+    future.version = 4;
     expectCode(() => parseProjectFile(JSON.stringify(future)), 'unsupported-version');
 
     const outOfBounds = clone(EXAMPLE) as Record<string, unknown>;

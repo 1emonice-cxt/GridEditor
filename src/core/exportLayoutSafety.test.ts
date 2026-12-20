@@ -18,8 +18,8 @@ function makeDoc() {
     { id: 'w', hex: '#FFFFFF' },
   ];
   doc.legend = [
-    { colorId: 'g', label: '草地', visible: true },
-    { colorId: 'w', label: '白石', visible: true },
+    { colorId: 'g', label: '草地', visible: true, markLabel: '', markVisible: true },
+    { colorId: 'w', label: '白石', visible: true, markLabel: '', markVisible: true },
   ];
   doc.cells = new Map([
     ['0,0', 'g'],
@@ -29,7 +29,8 @@ function makeDoc() {
 }
 
 function settings(overrides: Partial<ExportSettings> = {}): ExportSettings {
-  return { ...defaultExportSettings('full'), ...overrides };
+  // 既有尺寸断言基于旧版纵向排版与 1× 清晰度
+  return { ...defaultExportSettings('full'), layout: 'vertical', scale: 1, ...overrides };
 }
 
 describe('导出布局：文本与容量', () => {

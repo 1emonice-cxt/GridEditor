@@ -1,6 +1,6 @@
-{
+﻿{
   "format": "grid-design",
-  "version": 2,
+  "version": 4,
   "canvas": { "mode": "fixed", "width": 3, "height": 2 },
   "palette": [{ "id": "g", "hex": "#579F58" }],
   "cells": [[0, 0, "g"]],

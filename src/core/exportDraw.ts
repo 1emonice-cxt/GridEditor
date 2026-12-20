@@ -44,13 +44,23 @@ export function drawSceneToCanvas(
   renderExportScene(ctx, doc, scene);
 }
 
-/** 正式导出：按导出像素 1:1 创建画布并编码 PNG；编码失败时抛出错误但不影响编辑状态 */
-export async function exportSceneToPngBlob(doc: GridDoc, scene: ExportScene): Promise<Blob> {
+/**
+ * 正式导出：按逻辑布局 × 清晰度倍率创建画布并重绘编码 PNG。
+ * 倍率是矢量级重绘（文字/线条在目标像素下重新栅格化），不是放大位图。
+ * 编码失败时抛出错误但不影响编辑状态。
+ */
+export async function exportSceneToPngBlob(
+  doc: GridDoc,
+  scene: ExportScene,
+  scale = 1,
+): Promise<Blob> {
+  const s = scale === 2 || scale === 3 ? scale : 1;
   const canvas = document.createElement('canvas');
-  canvas.width = scene.width;
-  canvas.height = scene.height;
+  canvas.width = Math.round(scene.width * s);
+  canvas.height = Math.round(scene.height * s);
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('无法创建 2D 绘制上下文');
+  ctx.setTransform(s, 0, 0, s, 0, 0);
   renderExportScene(ctx, doc, scene);
   const blob = await new Promise<Blob | null>((resolve) => {
     try {
@@ -59,7 +69,7 @@ export async function exportSceneToPngBlob(doc: GridDoc, scene: ExportScene): Pr
       resolve(null);
     }
   });
-  if (!blob) throw new Error('PNG 编码失败，请重试或缩小导出尺寸');
+  if (!blob) throw new Error('PNG 编码失败，请重试或缩小导出尺寸/清晰度');
   // 释放画布内存
   canvas.width = 0;
   canvas.height = 0;

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Download } from 'lucide-react';
-import { computeBounds, countColorsInRange } from '../core/doc';
+import { computeContentBounds, countColorsInRange, countMarkColorsInRange } from '../core/doc';
 import { createCanvasMeasurer, drawSceneToCanvas, exportSceneToPngBlob } from '../core/exportDraw';
 import { layoutExport, resolveExportRange, type TextMeasurer } from '../core/exportLayout';
-import type { ExportArea } from '../core/types';
+import type { ExportArea, ExportLayout, ExportScale } from '../core/types';
 import { triggerDownload } from '../services/fileAdapter';
 import { store } from '../store/EditorStore';
 import { useEditor } from '../store/useEditor';
@@ -63,6 +63,9 @@ export default function ExportPanel(): JSX.Element {
   }, [doc.mode, area.mode]);
 
   const scene = layout.ok ? layout.scene : null;
+  const outScale = settings.scale;
+  const outW = scene ? Math.round(scene.width * outScale) : 0;
+  const outH = scene ? Math.round(scene.height * outScale) : 0;
   const scale = scene ? Math.min(1, (box.w - 40) / scene.width, (box.h - 40) / scene.height) : 1;
 
   useEffect(() => {
@@ -75,11 +78,14 @@ export default function ExportPanel(): JSX.Element {
     }
   }, [scene, scale, doc, docRevision]);
 
-  const bounds = computeBounds(doc);
+  const bounds = computeContentBounds(doc);
   const hasCells = bounds !== null;
   const rangeInfo = resolveExportRange(doc, settings);
   const usedCounts = rangeInfo.ok
     ? countColorsInRange(doc, rangeInfo.range)
+    : new Map<string, number>();
+  const markUsedCounts = rangeInfo.ok
+    ? countMarkColorsInRange(doc, rangeInfo.range)
     : new Map<string, number>();
 
   const handleAreaMode = (mode: ExportArea['mode']): void => {
@@ -102,10 +108,10 @@ export default function ExportPanel(): JSX.Element {
     if (!layout.ok || exporting) return;
     store.setExporting(true);
     try {
-      const blob = await exportSceneToPngBlob(doc, layout.scene);
+      const blob = await exportSceneToPngBlob(doc, layout.scene, settings.scale);
       const name = sanitizePngName(fileName, projectName);
       triggerDownload(name, blob, 'image/png');
-      store.toast('success', `已导出 ${name}（${layout.scene.width} × ${layout.scene.height} px）`);
+      store.toast('success', `已导出 ${name}（${outW} × ${outH} px）`);
     } catch (err) {
       store.toast('error', err instanceof Error ? err.message : 'PNG 导出失败，请重试');
     } finally {
@@ -144,7 +150,7 @@ export default function ExportPanel(): JSX.Element {
         <div className={styles.previewPane}>
           <div className={styles.previewMeta}>
             <span data-testid="export-range-info">{rangeText}</span>
-            {scene && <span>预计像素：{scene.width} × {scene.height} px</span>}
+            {scene && <span>预计像素：{outW} × {outH} px</span>}
           </div>
           <div className={styles.previewStage} ref={stageRef}>
             {layout.ok ? (
@@ -220,14 +226,14 @@ export default function ExportPanel(): JSX.Element {
                   </option>
                 )}
                 <option value="bounds" disabled={!hasCells}>
-                  有色格外接矩形{hasCells ? '' : '（当前没有有色格）'}
+                  内容外接矩形（有色格或标注）{hasCells ? '' : '（当前没有可导出的内容）'}
                 </option>
                 <option value="custom">自定义范围</option>
               </select>
             </label>
             {!hasCells && (
               <p className="hint" data-testid="export-empty-hint">
-                当前图纸没有有色格：自动裁剪不可用，请选择自定义范围以导出空网格。
+                当前图纸没有可导出的内容（有色格或标注）：自动裁剪不可用，请选择明确范围以导出空网格。
               </p>
             )}
             {area.mode === 'custom' && (
@@ -252,6 +258,33 @@ export default function ExportPanel(): JSX.Element {
 
           <section className={styles.group} aria-label="样式">
             <h2 className={styles.groupTitle}>样式</h2>
+            <div className={styles.row2}>
+              <label className="field">
+                版式
+                <select
+                  className="select"
+                  data-testid="export-layout"
+                  value={settings.layout}
+                  onChange={(e) => store.updateExport({ layout: e.target.value as ExportLayout })}
+                >
+                  <option value="horizontal">图左文右（横向）</option>
+                  <option value="vertical">上下排列（纵向）</option>
+                </select>
+              </label>
+              <label className="field">
+                清晰度
+                <select
+                  className="select"
+                  data-testid="export-scale"
+                  value={String(settings.scale)}
+                  onChange={(e) => store.updateExport({ scale: Number(e.target.value) as ExportScale })}
+                >
+                  <option value="1">1×（标准）</option>
+                  <option value="2">2×（推荐，更清晰）</option>
+                  <option value="3">3×（超高清）</option>
+                </select>
+              </label>
+            </div>
             <div className={styles.row3}>
               <NumberField
                 label="格边长 px"
@@ -326,17 +359,17 @@ export default function ExportPanel(): JSX.Element {
               </label>
             </div>
             <p className="hint">
-              默认 18 px 格边长、3 px 间距、4 px 圆角、暖白背景。隐藏空白仅隐藏空白格的底色与边框，保留网格位置。
+              默认 18 px 格边长、3 px 间距、4 px 圆角、暖白背景。清晰度 2×/3× 会按相同版式以更高像素重新绘制（不是放大位图），文字与线条放大查看更清晰；预计像素已包含清晰度倍率。
             </p>
           </section>
 
-          <LegendEditor doc={doc} usedCounts={usedCounts} />
+          <LegendEditor doc={doc} usedCounts={usedCounts} markUsedCounts={markUsedCounts} />
 
           <section className={styles.group} aria-label="输出">
             <h2 className={styles.groupTitle}>输出</h2>
             {layout.ok ? (
               <div className={styles.pixelInfo} data-testid="export-pixel-size">
-                预计像素：{layout.scene.width} × {layout.scene.height} px
+                预计像素：{outW} × {outH} px
               </div>
             ) : (
               <div className={styles.pixelError} role="alert" data-testid="export-pixel-error">
@@ -365,7 +398,7 @@ export default function ExportPanel(): JSX.Element {
               {exporting ? '正在编码 PNG…' : '保存 PNG'}
             </button>
             <p className="hint">
-              单边上限 8192 px、总面积上限 1600 万像素；超出时会在分配资源前提示缩小范围或格尺寸。编码失败不会影响当前编辑。
+              单边上限 8192 px、总面积上限 1600 万像素（含清晰度倍率）；超出时会在分配资源前提示缩小范围、格尺寸或清晰度。编码失败不会影响当前编辑。
             </p>
           </section>
         </aside>

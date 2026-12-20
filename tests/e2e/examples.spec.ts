@@ -106,8 +106,8 @@ test('生成示例工程 examples/sample-cross.grid 并由程序真实导出对�
   expect(png.fileName).toBe('sample-cross.png');
   expect(png.width).toBe(size.width);
   expect(png.height).toBe(size.height);
-  // 版式确定：标题/注释/署名各一行，5 条图例，无显示空白以外的误差
-  expect(size).toEqual({ width: 416, height: 666 });
+  // 版式确定：横向图左文右（标题/注释/图例/署名在右侧）、2× 清晰度
+  expect(size).toEqual({ width: 1026, height: 860 });
 
   // 在浏览器解码实际导出的 PNG，按布局公式采样格心像素，验证与 .grid 一致
   const dataUrl = `data:image/png;base64,${png.buffer.toString('base64')}`;
@@ -137,7 +137,7 @@ test('生成示例工程 examples/sample-cross.grid 并由程序真实导出对�
         return [d[0], d[1], d[2], d[3]];
       });
     },
-    { url: dataUrl, gridX: 110, gridY: 158, cellSize: 16, gap: 2 },
+    { url: dataUrl, gridX: 96, gridY: 80, cellSize: 32, gap: 4 },
   );
   const expectRgb = (i: number, rgb: [number, number, number]): void => {
     expect(samples[i][0]).toBe(rgb[0]);

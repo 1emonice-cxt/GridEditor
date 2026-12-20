@@ -3,6 +3,8 @@ import { PRESET_NAMES, colorHex } from '../core/colors';
 import { store } from '../store/EditorStore';
 import { useEditor } from '../store/useEditor';
 import { ExtendSection, PaletteSection, ReplaceSection } from './RightOpsSections';
+import AnnotateSection from './AnnotateSection';
+import MarkSection from './MarkSection';
 import styles from './Editor.module.css';
 
 export function colorDisplayName(id: string, hex: string): string {
@@ -118,12 +120,29 @@ function ToolPropsSection(): JSX.Element {
 
 export default function RightPanel(): JSX.Element {
   const docMode = useEditor((s) => s.doc.mode);
+  const tool = useEditor((s) => s.tool);
   return (
     <aside className={styles.rightPanel} aria-label="属性面板">
-      <ToolPropsSection />
-      <PaletteSection />
-      {docMode === 'fixed' && <ExtendSection />}
-      <ReplaceSection />
+      {tool === 'annotate' ? (
+        <>
+          {/* 标注工作区：使用标注面板自带的字体颜色调色盘，不显示笔刷调色盘与颜色替换 */}
+          <AnnotateSection />
+          {docMode === 'fixed' && <ExtendSection />}
+        </>
+      ) : tool === 'mark' ? (
+        <>
+          {/* 标记工作区：自带标记颜色调色盘，不显示笔刷调色盘与颜色替换 */}
+          <MarkSection />
+          {docMode === 'fixed' && <ExtendSection />}
+        </>
+      ) : (
+        <>
+          <ToolPropsSection />
+          <PaletteSection />
+          {docMode === 'fixed' && <ExtendSection />}
+          <ReplaceSection />
+        </>
+      )}
     </aside>
   );
 }

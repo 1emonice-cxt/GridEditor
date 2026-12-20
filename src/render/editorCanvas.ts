@@ -1,6 +1,20 @@
+import { contextMeasurer, drawAreaAnnotationText, drawSingleAnnotation } from '../core/annotationDraw';
+import {
+  areaBackgroundHexes,
+  areaConflict,
+  cellBackgroundHex,
+  cellInAnyArea,
+  type BackgroundContext,
+} from '../core/annotations';
 import { colorHex, hexToRgba } from '../core/colors';
 import { brushCells, inDocBounds, keyOf, parseKey } from '../core/geometry';
-import type { Rect } from '../core/types';
+import {
+  MARK_RADIUS_RATIO,
+  MARK_RING_RATIO,
+  inVertexBounds,
+  resolveMarkColorId,
+} from '../core/marks';
+import type { GridDoc, Rect } from '../core/types';
 import type { EditorState } from '../store/state';
 import { BASE_CELL } from '../store/EditorStore';
 
@@ -117,6 +131,7 @@ export function drawEditorCanvas(canvas: HTMLCanvasElement, state: EditorState):
   } else {
     drawInfiniteGrid(ctx, state, vw, vh, cell, x0, y0);
   }
+  drawEditorAnnotations(ctx, state, vw, vh, cell, x0, y0);
   drawEditorOverlays(ctx, state, vw, vh, cell, x0, y0);
 }
 
@@ -232,6 +247,340 @@ function drawInfiniteGrid(
     if (px > vw || py > vh || px + cell < 0 || py + cell < 0) continue;
     ctx.fillStyle = colorHex(doc, colorId);
     ctx.fillRect(px, py, Math.max(1, cell), Math.max(1, cell));
+  }
+}
+
+/** 编辑器中的区域弱化网格：重绘区域格底色为原色，再以 25% 不透明度重画内部网格线，外围边界保持正常 */
+function drawEditorWeakGrid(
+  ctx: CanvasRenderingContext2D,
+  doc: GridDoc,
+  rect: Rect,
+  cell: number,
+  x0: number,
+  y0: number,
+  vw: number,
+  vh: number,
+): void {
+  if (cell < 5 || rect.width <= 0 || rect.height <= 0) return;
+  let c0 = Math.max(rect.x, Math.floor((0 - x0) / cell) - 1);
+  let c1 = Math.min(rect.x + rect.width, Math.ceil((vw - x0) / cell) + 1);
+  let r0 = Math.max(rect.y, Math.floor((0 - y0) / cell) - 1);
+  let r1 = Math.min(rect.y + rect.height, Math.ceil((vh - y0) / cell) + 1);
+  if (doc.mode === 'fixed') {
+    c0 = Math.max(c0, 0);
+    c1 = Math.min(c1, doc.width);
+    r0 = Math.max(r0, 0);
+    r1 = Math.min(r1, doc.height);
+  }
+  if (c1 <= c0 || r1 <= r0) return;
+  const ax = x0 + rect.x * cell;
+  const ay = y0 + rect.y * cell;
+  const aw = rect.width * cell;
+  const ah = rect.height * cell;
+  const blankBg = doc.mode === 'fixed' ? EDITOR_COLORS.blankCell : '#F7FAF8';
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(ax, ay, aw, ah);
+  ctx.clip();
+  for (let gy = r0; gy < r1; gy += 1) {
+    const py = y0 + gy * cell;
+    for (let gx = c0; gx < c1; gx += 1) {
+      const px = x0 + gx * cell;
+      const colorId = doc.cells.get(keyOf(gx, gy));
+      ctx.fillStyle = colorId ? colorHex(doc, colorId) : blankBg;
+      ctx.fillRect(px - 1, py - 1, cell + 2, cell + 2);
+    }
+  }
+  ctx.strokeStyle = hexToRgba(EDITOR_COLORS.gridLine, 0.25);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const vTop = Math.max(ay, 0);
+  const vBottom = Math.min(ay + ah, vh);
+  for (let gx = Math.max(c0, rect.x + 1); gx <= Math.min(rect.x + rect.width - 1, c1 - 1); gx += 1) {
+    const px = Math.round(x0 + gx * cell) + 0.5;
+    ctx.moveTo(px, vTop);
+    ctx.lineTo(px, vBottom);
+  }
+  const hLeft = Math.max(ax, 0);
+  const hRight = Math.min(ax + aw, vw);
+  for (let gy = Math.max(r0, rect.y + 1); gy <= Math.min(rect.y + rect.height - 1, r1 - 1); gy += 1) {
+    const py = Math.round(y0 + gy * cell) + 0.5;
+    ctx.moveTo(hLeft, py);
+    ctx.lineTo(hRight, py);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // 外围边界恢复正常网格线
+  const left = Math.round(ax) + 0.5;
+  const right = Math.round(ax + aw) + 0.5;
+  const top = Math.round(ay) + 0.5;
+  const bottom = Math.round(ay + ah) + 0.5;
+  ctx.save();
+  ctx.strokeStyle = EDITOR_COLORS.gridLine;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  if (right >= 0 && left <= vw) {
+    if (top >= 0 && top <= vh) {
+      ctx.moveTo(Math.max(left, 0), top);
+      ctx.lineTo(Math.min(right, vw), top);
+    }
+    if (bottom >= 0 && bottom <= vh) {
+      ctx.moveTo(Math.max(left, 0), bottom);
+      ctx.lineTo(Math.min(right, vw), bottom);
+    }
+  }
+  if (bottom >= 0 && top <= vh) {
+    if (left >= 0 && left <= vw) {
+      ctx.moveTo(left, Math.max(top, 0));
+      ctx.lineTo(left, Math.min(bottom, vh));
+    }
+    if (right >= 0 && right <= vw) {
+      ctx.moveTo(right, Math.max(top, 0));
+      ctx.lineTo(right, Math.min(bottom, vh));
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawEditorAnnotations(
+  ctx: CanvasRenderingContext2D,
+  state: EditorState,
+  vw: number,
+  vh: number,
+  cell: number,
+  x0: number,
+  y0: number,
+): void {
+  const { doc } = state;
+  const measurer = contextMeasurer(ctx);
+  const bgCtx: BackgroundContext = { mode: 'editor' };
+  const draft = state.areaDraft;
+  const visible = (x: number, y: number, w: number, h: number): boolean =>
+    x + w >= 0 && y + h >= 0 && x <= vw && y <= vh;
+
+  // 1. 区域弱化网格
+  for (const area of doc.areas) {
+    const ax = x0 + area.x * cell;
+    const ay = y0 + area.y * cell;
+    if (!visible(ax, ay, area.width * cell, area.height * cell)) continue;
+    drawEditorWeakGrid(ctx, doc, area, cell, x0, y0, vw, vh);
+  }
+  if (draft && draft.id === null) {
+    const ax = x0 + draft.rect.x * cell;
+    const ay = y0 + draft.rect.y * cell;
+    if (visible(ax, ay, draft.rect.width * cell, draft.rect.height * cell)) {
+      drawEditorWeakGrid(ctx, doc, draft.rect, cell, x0, y0, vw, vh);
+    }
+  }
+
+  // 2. 区域边界清晰提示（编辑辅助显示，不写入图纸与 PNG）
+  for (const area of doc.areas) {
+    if (draft && draft.id === area.id) continue;
+    const ax = x0 + area.x * cell;
+    const ay = y0 + area.y * cell;
+    const aw = area.width * cell;
+    const ah = area.height * cell;
+    if (!visible(ax, ay, aw, ah)) continue;
+    ctx.save();
+    // 白色衬底 + 薄荷绿实线，保证在任意底色与网格上都能明确辨认区域边界
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(ax, ay, aw, ah);
+    ctx.strokeStyle = hexToRgba(EDITOR_COLORS.guide, 0.9);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ax, ay, aw, ah);
+    ctx.restore();
+  }
+
+  // 3. 区域文字（编辑中的原标注由草稿预览替代）
+  for (const area of doc.areas) {
+    if (draft && draft.id === area.id) continue;
+    const ax = x0 + area.x * cell;
+    const ay = y0 + area.y * cell;
+    const aw = area.width * cell;
+    const ah = area.height * cell;
+    if (!visible(ax, ay, aw, ah)) continue;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ax, ay, aw, ah);
+    ctx.clip();
+    drawAreaAnnotationText(ctx, {
+      x: ax,
+      y: ay,
+      width: aw,
+      height: ah,
+      cellUnitPx: cell,
+      areaWidthCells: area.width,
+      areaHeightCells: area.height,
+      text: area.text,
+      style: { colorMode: area.colorMode, customColor: area.customColor },
+      backgrounds: areaBackgroundHexes(doc, area, bgCtx),
+      measurer,
+    });
+    ctx.restore();
+  }
+
+  // 3. 单格文字
+  for (const [key, t] of doc.cellTexts) {
+    const [gx, gy] = parseKey(key);
+    const px = x0 + gx * cell;
+    const py = y0 + gy * cell;
+    if (!visible(px, py, cell, cell)) continue;
+    drawSingleAnnotation(ctx, {
+      centerX: px + cell / 2,
+      centerY: py + cell / 2,
+      cellPx: cell,
+      text: t.text,
+      style: { colorMode: t.colorMode, customColor: t.customColor },
+      backgrounds: [cellBackgroundHex(doc, gx, gy, bgCtx)],
+      measurer,
+    });
+  }
+
+  // 3.5 标记（方格交叉点上的实心圆点；覆盖在格子上方，不影响格色与文字）
+  drawEditorMarks(ctx, doc, vw, vh, cell, x0, y0);
+
+  // 4. 区域草稿实时预览（新建或编辑）
+  if (draft) {
+    const conflict = areaConflict(doc, draft.rect, draft.id);
+    const rx = x0 + draft.rect.x * cell;
+    const ry = y0 + draft.rect.y * cell;
+    drawRectOverlay(
+      ctx,
+      draft.rect,
+      x0,
+      y0,
+      cell,
+      conflict ? 'rgba(227, 77, 89, 0.16)' : 'rgba(66, 184, 131, 0.14)',
+      conflict ? '#D94855' : EDITOR_COLORS.selectionStroke,
+      conflict !== null,
+      true,
+      vw,
+      vh,
+    );
+    if (draft.text.trim() !== '') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rx, ry, draft.rect.width * cell, draft.rect.height * cell);
+      ctx.clip();
+      drawAreaAnnotationText(ctx, {
+        x: rx,
+        y: ry,
+        width: draft.rect.width * cell,
+        height: draft.rect.height * cell,
+        cellUnitPx: cell,
+        areaWidthCells: draft.rect.width,
+        areaHeightCells: draft.rect.height,
+        text: draft.text,
+        style: { colorMode: draft.colorMode, customColor: draft.customColor },
+        backgrounds: areaBackgroundHexes(doc, draft.rect, bgCtx),
+        measurer,
+      });
+      ctx.restore();
+    }
+  }
+
+  // 5. 单格盖印悬停预览（始终 1×1）
+  if (
+    state.tool === 'annotate' &&
+    state.annotateMode === 'cell' &&
+    state.stampChar &&
+    !draft &&
+    !state.pickArea.active &&
+    state.pointer &&
+    inDocBounds(doc, state.pointer.x, state.pointer.y)
+  ) {
+    const { x, y } = state.pointer;
+    const px = x0 + x * cell;
+    const py = y0 + y * cell;
+    if (visible(px, py, cell, cell)) {
+      const blocked = cellInAnyArea(doc, x, y);
+      ctx.save();
+      ctx.fillStyle = blocked ? 'rgba(227, 77, 89, 0.18)' : 'rgba(66, 184, 131, 0.20)';
+      ctx.fillRect(px, py, cell, cell);
+      ctx.strokeStyle = blocked ? '#D94855' : EDITOR_COLORS.selectionStroke;
+      ctx.lineWidth = cell >= 10 ? 1.5 : 1;
+      if (blocked) ctx.setLineDash([4, 3]);
+      ctx.strokeRect(px + 1, py + 1, Math.max(0, cell - 2), Math.max(0, cell - 2));
+      ctx.restore();
+      if (!blocked) {
+        drawSingleAnnotation(ctx, {
+          centerX: px + cell / 2,
+          centerY: py + cell / 2,
+          cellPx: cell,
+          text: state.stampChar,
+          style: {
+            colorMode: state.annotationColorMode,
+            customColor: state.annotationCustomColor,
+          },
+          backgrounds: [cellBackgroundHex(doc, x, y, bgCtx)],
+          measurer,
+        });
+      }
+    }
+  }
+
+  // 6. 标记悬停预览：在最近交叉点显示半透明圆点与虚线定位环
+  if (
+    state.tool === 'mark' &&
+    state.markHover &&
+    !state.pickArea.active &&
+    inVertexBounds(doc, state.markHover.x, state.markHover.y)
+  ) {
+    const colorId = resolveMarkColorId(doc, state.markColorId);
+    if (colorId) {
+      const px = x0 + state.markHover.x * cell;
+      const py = y0 + state.markHover.y * cell;
+      const radius = Math.max(2, cell * MARK_RADIUS_RATIO);
+      if (visible(px - radius, py - radius, radius * 2, radius * 2)) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fillStyle = hexToRgba(colorHex(doc, colorId), 0.55);
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, Math.min(2.5, cell * MARK_RING_RATIO));
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(px, py, radius + Math.max(2.5, radius * 0.35), 0, Math.PI * 2);
+        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = hexToRgba('#243B35', 0.42);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+}
+
+/** 绘制编辑画布中的标记：交叉点处的实心圆点 + 白色描边（同色格上也能分辨） */
+function drawEditorMarks(
+  ctx: CanvasRenderingContext2D,
+  doc: GridDoc,
+  vw: number,
+  vh: number,
+  cell: number,
+  x0: number,
+  y0: number,
+): void {
+  if (doc.marks.size === 0) return;
+  const radius = Math.max(2, cell * MARK_RADIUS_RATIO);
+  const ring = Math.max(1, Math.min(2.5, cell * MARK_RING_RATIO));
+  for (const [key, colorId] of doc.marks) {
+    const [gx, gy] = parseKey(key);
+    const px = x0 + gx * cell;
+    const py = y0 + gy * cell;
+    if (px + radius < 0 || py + radius < 0 || px - radius > vw || py - radius > vh) continue;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fillStyle = colorHex(doc, colorId);
+    ctx.fill();
+    ctx.lineWidth = ring;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.stroke();
   }
 }
 

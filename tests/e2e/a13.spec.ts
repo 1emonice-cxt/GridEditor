@@ -85,7 +85,9 @@ for (const vp of VIEWPORTS) {
 
     await page.getByTestId('export-signature').fill('其他署名');
     const sizeWithSig = parsePixelText(await page.getByTestId('export-pixel-size').innerText());
-    expect(sizeWithSig.height - sizeEmpty.height).toBe(66);
+    // 默认图左文右版式：填写署名在右侧增加文字列宽度（而不是把纵向图片拉长）
+    expect(sizeWithSig.width).toBeGreaterThan(sizeEmpty.width);
+    expect(sizeWithSig.height).toBeGreaterThanOrEqual(sizeEmpty.height);
     const pngSig = await exportPngViaDownload(page);
     expect(pngSig.width).toBe(sizeWithSig.width);
     expect(pngSig.height).toBe(sizeWithSig.height);

@@ -1,5 +1,16 @@
 import { createDoc } from '../core/doc';
-import type { GridDoc, Rect, Tool } from '../core/types';
+import type { GridDoc, Rect, TextColorMode, Tool } from '../core/types';
+
+export type AnnotateMode = 'cell' | 'area';
+
+export interface AreaDraft {
+  /** null 表示新建；否则为正在编辑的区域标注 ID */
+  id: string | null;
+  rect: Rect;
+  text: string;
+  colorMode: TextColorMode;
+  customColor: string;
+}
 
 export interface Toast {
   id: number;
@@ -52,6 +63,23 @@ export interface EditorState {
   showGuideV: boolean;
   pointer: { x: number; y: number } | null;
 
+  /* ---------- 标注（FR-19/20）临时状态 ---------- */
+  annotateMode: AnnotateMode;
+  stampInput: string;
+  stampChar: string | null;
+  stampError: string | null;
+  /** 新建标注的默认字体颜色设置（自动/手动） */
+  annotationColorMode: TextColorMode;
+  annotationCustomColor: string;
+  /** 区域文字草稿（新建或编辑中）；null 表示无草稿 */
+  areaDraft: AreaDraft | null;
+
+  /* ---------- 标记（交叉点圆点）临时状态 ---------- */
+  /** 标记工具当前选择的颜色 ID（取自项目调色盘） */
+  markColorId: string;
+  /** 标记工具悬停的最近交叉点；null 表示无悬停 */
+  markHover: { x: number; y: number } | null;
+
   view: ViewState;
   viewport: { width: number; height: number };
   /** 下一次视口尺寸更新后执行适配/居中 */
@@ -89,6 +117,15 @@ export function createInitialState(sessionId: string): EditorState {
     showGuideH: false,
     showGuideV: false,
     pointer: null,
+    annotateMode: 'cell',
+    stampInput: '★',
+    stampChar: '★',
+    stampError: null,
+    annotationColorMode: 'auto',
+    annotationCustomColor: '#111111',
+    areaDraft: null,
+    markColorId: 'red',
+    markHover: null,
     view: { zoom: 1, offsetX: 0, offsetY: 0 },
     viewport: { width: 0, height: 0 },
     pendingFit: true,

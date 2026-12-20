@@ -30,6 +30,15 @@ export default function Editor(): JSX.Element {
         return;
       }
 
+      // 区域文字草稿编辑中：Esc（非输入法组词）取消草稿并可保留原标注；其余画布快捷键暂停
+      if (st.areaDraft) {
+        if (e.key === 'Escape' && !e.isComposing) {
+          e.preventDefault();
+          store.cancelAreaDraft();
+        }
+        return;
+      }
+
       // 输入文字时不触发画布命令，让输入框使用自身撤销与按键行为
       if (isEditableTarget(e.target)) return;
 
@@ -99,6 +108,12 @@ export default function Editor(): JSX.Element {
           return;
         case 'h':
           store.setTool('pan');
+          return;
+        case 't':
+          store.setTool('annotate');
+          return;
+        case 'g':
+          store.setTool('mark');
           return;
         case '1':
           store.setBrushSize(1);

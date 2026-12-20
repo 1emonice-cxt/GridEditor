@@ -2,10 +2,15 @@ import { keyOf, parseKey, rectContains } from './geometry';
 import {
   MAX_HISTORY_BYTES,
   MAX_HISTORY_ENTRIES,
+  type AreaAnnotation,
+  type AreaChange,
+  type CellText,
+  type CellTextChange,
   type Command,
   type GridDoc,
   type HistoryEntry,
   type LegendChange,
+  type MarkChange,
   type Rect,
 } from './types';
 
@@ -27,6 +32,46 @@ function applyCells(
   }
 }
 
+function cloneCell(t: CellText): CellText {
+  return { text: t.text, colorMode: t.colorMode, customColor: t.customColor };
+}
+
+function cloneAreaAnn(a: AreaAnnotation): AreaAnnotation {
+  return { ...a };
+}
+
+function applyCellTexts(doc: GridDoc, changes: CellTextChange[], dir: 'undo' | 'redo'): void {
+  for (const c of changes) {
+    const value = dir === 'undo' ? c.before : c.after;
+    const key = keyOf(c.x, c.y);
+    if (value === null) doc.cellTexts.delete(key);
+    else doc.cellTexts.set(key, cloneCell(value));
+  }
+}
+
+function applyAreas(doc: GridDoc, changes: AreaChange[], dir: 'undo' | 'redo'): void {
+  for (const c of changes) {
+    const value = dir === 'undo' ? c.before : c.after;
+    const idx = doc.areas.findIndex((a) => a.id === c.id);
+    if (value === null) {
+      if (idx >= 0) doc.areas.splice(idx, 1);
+    } else if (idx >= 0) {
+      doc.areas[idx] = cloneAreaAnn(value);
+    } else {
+      doc.areas.push(cloneAreaAnn(value));
+    }
+  }
+}
+
+function applyMarks(doc: GridDoc, changes: MarkChange[], dir: 'undo' | 'redo'): void {
+  for (const c of changes) {
+    const value = dir === 'undo' ? c.before : c.after;
+    const key = keyOf(c.x, c.y);
+    if (value === null) doc.marks.delete(key);
+    else doc.marks.set(key, value);
+  }
+}
+
 function applyLegendChange(doc: GridDoc, change: LegendChange, dir: 'undo' | 'redo'): void {
   const entry = doc.legend.find((l) => l.colorId === change.colorId);
   if (!entry) return;
@@ -43,6 +88,15 @@ export function applyCommand(doc: GridDoc, command: Command, dir: 'undo' | 'redo
     case 'cells':
       applyCells(doc, command.changes, dir);
       return {};
+    case 'cellTexts':
+      applyCellTexts(doc, command.changes, dir);
+      return {};
+    case 'areas':
+      applyAreas(doc, command.changes, dir);
+      return {};
+    case 'marks':
+      applyMarks(doc, command.changes, dir);
+      return {};
     case 'legend':
       for (const c of command.changes) applyLegendChange(doc, c, dir);
       return {};
@@ -54,6 +108,23 @@ export function applyCommand(doc: GridDoc, command: Command, dir: 'undo' | 'redo
           next.set(keyOf(x + command.dx, y + command.dy), color);
         }
         doc.cells = next;
+        const nextTexts = new Map<string, CellText>();
+        for (const [key, t] of doc.cellTexts) {
+          const [x, y] = parseKey(key);
+          nextTexts.set(keyOf(x + command.dx, y + command.dy), cloneCell(t));
+        }
+        doc.cellTexts = nextTexts;
+        doc.areas = doc.areas.map((a) => ({
+          ...cloneAreaAnn(a),
+          x: a.x + command.dx,
+          y: a.y + command.dy,
+        }));
+        const nextMarks = new Map<string, string>();
+        for (const [key, colorId] of doc.marks) {
+          const [x, y] = parseKey(key);
+          nextMarks.set(keyOf(x + command.dx, y + command.dy), colorId);
+        }
+        doc.marks = nextMarks;
         doc.width = command.newWidth;
         doc.height = command.newHeight;
         doc.export = { ...doc.export, area: { ...command.afterArea } };
@@ -65,6 +136,23 @@ export function applyCommand(doc: GridDoc, command: Command, dir: 'undo' | 'redo
         prev.set(keyOf(x - command.dx, y - command.dy), color);
       }
       doc.cells = prev;
+      const prevTexts = new Map<string, CellText>();
+      for (const [key, t] of doc.cellTexts) {
+        const [x, y] = parseKey(key);
+        prevTexts.set(keyOf(x - command.dx, y - command.dy), cloneCell(t));
+      }
+      doc.cellTexts = prevTexts;
+      doc.areas = doc.areas.map((a) => ({
+        ...cloneAreaAnn(a),
+        x: a.x - command.dx,
+        y: a.y - command.dy,
+      }));
+      const prevMarks = new Map<string, string>();
+      for (const [key, colorId] of doc.marks) {
+        const [x, y] = parseKey(key);
+        prevMarks.set(keyOf(x - command.dx, y - command.dy), colorId);
+      }
+      doc.marks = prevMarks;
       doc.width = command.oldWidth;
       doc.height = command.oldHeight;
       doc.export = { ...doc.export, area: { ...command.beforeArea } };
@@ -95,6 +183,24 @@ export function estimateCommandBytes(command: Command): number {
   switch (command.type) {
     case 'cells':
       // 每格约 80 字节（坐标、两个颜色引用与对象开销）
+      return 64 + command.changes.length * 80;
+    case 'cellTexts':
+      return (
+        96 +
+        command.changes.reduce(
+          (n, c) => n + 128 + ((c.before?.text.length ?? 0) + (c.after?.text.length ?? 0)) * 2,
+          0,
+        )
+      );
+    case 'areas':
+      return (
+        128 +
+        command.changes.reduce(
+          (n, c) => n + 192 + ((c.before?.text.length ?? 0) + (c.after?.text.length ?? 0)) * 2,
+          0,
+        )
+      );
+    case 'marks':
       return 64 + command.changes.length * 80;
     case 'legend':
       return 128 + command.changes.reduce((n, c) => n + (c.before.length + c.after.length) * 2 + 96, 0);

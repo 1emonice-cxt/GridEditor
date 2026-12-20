@@ -248,6 +248,17 @@
   opacity: 0.55;
 }
 
+.markLegendTitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 4px;
+}
+
+.markSwatch {
+  border-radius: 50%;
+}
+
 .rangeInfo {
   background: #fff;
   border: 1px solid var(--border);
