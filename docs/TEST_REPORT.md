@@ -254,13 +254,15 @@ Windows 双击启动器（`scripts/launcher.mjs` + 三个 `.cmd`）在本机逐�
 
 实现过程中发现并修正的问题：`countMarkColorsInRange` 单元测试初稿误将 1×1 单元范围的右/下边界顶点排除（实际导出会绘制边界顶点上的圆点，统计应与绘制一致，已按包含边界顶点修正测试）；端到端初稿误以为隐藏一行等宽说明会缩小总宽（实际列宽由最长行决定，改为像素核对确认该行确实消失）；纵向版式因保留 320 最小内容宽而宽于横向版式，改为断言纵向高度增加。视觉核对导出 PNG：颜色图例圆角方块与标记图例实心圆点分组清晰，数量列统一右对齐。
 
+**部署与线上验证（2026-12-21）**：Update 01–03 的改动提交为 `c2f2e0e`（71 个文件）并推送至 `main`；GitHub Actions 工作流 run `50675972171` 的类型检查、98 项单元测试、生产构建、上传产物与 Pages 部署全部成功。线上 <https://1emonice-cxt.github.io/GridEditor/> 首页 HTTP 200（标题“网格设计图编辑器”），`assets/index-BeCZUfFO.js`、`assets/index-CYecWOJW.css`、`favicon.svg` 均 HTTP 200。以 `PW_BASE_URL=https://1emonice-cxt.github.io/GridEditor/`、`PW_LIVE_CHECK=1` 在真实 Edge 中运行线上验证共 9 项全部通过：`pages-live.spec.ts`（资源加载、绘制、工程保存/读取、草稿恢复、PNG 导出、署名、无控制台错误与失败请求）、`quality.spec.ts`（3 项：对比度、键盘可达性、无外部请求）、`update02-export-layout.spec.ts`（2 项：默认横向 + 2×、清晰度上限）、`update02-marks.spec.ts`（2 项：标记交互、扩展/草稿恢复）、`update03-marklegend.spec.ts`（1 项：标记图例编辑/显隐/数量/PNG 圆点图例与持久化）。线上验证截图：`test-results/pages-live/live-home.png`、`live-editor-after-restore.png`（本地验证产物，已被 `.gitignore` 排除）。
+
 ## 14. 结论
 
 - 所有 98 项单元测试、50 项端到端测试（另 1 项线上用例本地跳过，共 51 项）、TypeScript 严格检查与生产构建均在本机实际执行并通过。
 - A01–A13 验收场景、Update 01 的 U01–U11 与验收修订 1–4、Update 02 的 M01–M03/E01、Update 03 的 L01–L03 均已实测通过；FR-01–FR-22（新增标记图例）均已实现，其中 FR-08 的 File System Access 授权写回分支因自动化环境限制仅完成代码实现与下载/取消等价路径验证。
 - NFR-01、02、03、06、07、08、09、10 实测达标；NFR-04 除真实配额注入外均已验证；NFR-05 仅覆盖 Edge 当前版本（Chrome/Firefox 未测）。
 - 交付物：完整源码、`package.json` 与锁文件、`dist/` 生产构建、98 项单元测试 + 更新后的端到端测试、`examples/sample-cross.grid` 与真实导出的 `examples/sample-cross.png`、`README.md`、`docs/USER_GUIDE.md`、`docs/DEPLOYMENT.md`、本报告及更新后的 `docs/screenshots/` 界面截图。
-- **Update 01、Update 02 与 Update 03 均尚未提交/推送/部署**（等待用户验收与授权）。
+- Update 01、Update 02 与 Update 03 已合并提交为 `c2f2e0e` 并推送至 GitHub `main`，通过 GitHub Actions 部署至 GitHub Pages（run `50675972171` 成功），线上验证 9 项全部通过；线上地址：<https://1emonice-cxt.github.io/GridEditor/>。
 - 已知限制：标记图例顺序沿用颜色图例顺序（不单独排序）；标记图例沿用“显示图例”“显示数量”总开关，没有独立的总开关；导出 PNG 中标记图例不输出单独的小标题（以圆点色块与颜色图例的方块区分）；颜色替换只作用于有色格，不改标记与标记图例；标记删除依赖鼠标右键，触屏设备暂无专用删除手势；未对接近 100,000 个标记的极端样本做性能基准；File System Access、Chrome/Firefox 的未测项与 Update 01 相同。
 
 
